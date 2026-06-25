@@ -19,20 +19,23 @@
  */
 
 import { GoogleGenAI } from '@google/genai';
-import { createContext, FC, ReactNode, useContext, useMemo } from 'react';
+// Fix: Remove FC as it's being deprecated and can cause type issues.
+import { createContext, ReactNode, useContext, useMemo } from 'react';
 import { useLiveApi, UseLiveApiResults } from '../hooks/media/use-live-api';
 
 const LiveAPIContext = createContext<UseLiveApiResults | undefined>(undefined);
 
 export type LiveAPIProviderProps = {
-  children: ReactNode;
+  // Fix: Made children prop optional to fix TypeScript error in App.tsx.
+  children?: ReactNode;
   apiKey: string;
 };
 
-export const LiveAPIProvider: FC<LiveAPIProviderProps> = ({
+// Fix: Change component to a standard function component to avoid issues with React.FC
+export const LiveAPIProvider = ({
   apiKey,
   children,
-}) => {
+}: LiveAPIProviderProps) => {
   const liveAPI = useLiveApi({ apiKey });
 
   return (
@@ -57,7 +60,8 @@ type GenAIContextType = {
 
 const GenAIContext = createContext<GenAIContextType>({ ai: null });
 
-export const GenAIProvider = ({ children }: { children: ReactNode }) => {
+// Fix: Made children prop optional to fix TypeScript error in App.tsx.
+export const GenAIProvider = ({ children }: { children?: ReactNode }) => {
   const ai = useMemo(() => {
     const apiKey = process.env.API_KEY;
     if (typeof apiKey !== 'string' || apiKey === '') {

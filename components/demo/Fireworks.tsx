@@ -8,7 +8,8 @@ const FIREWORK_COUNT = 7;
 const PARTICLE_COUNT = 15;
 
 // A single firework explosion
-const FireworkExplosion = ({ id }: { id: number }) => {
+// Fix: Use React.FC to correctly type the component and resolve the issue with the `key` prop.
+const FireworkExplosion: React.FC<{ id: number }> = ({ id }) => {
   const style = {
     '--x': `${Math.random() * 90 + 5}%`, // Position from 5% to 95% of width
     '--y': `${Math.random() * 60 + 20}%`, // Position from 20% to 80% of height

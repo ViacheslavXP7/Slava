@@ -37,8 +37,6 @@ export const createWorketFromSrc = (
   workletSrc: string
 ) => {
   const scriptContent = `registerProcessor("${workletName}", ${workletSrc})`;
-  // Using a data URI to load the worklet script. This can be more reliable
-  // than blob URLs in certain environments and helps avoid "The object can not be found here"
-  // errors related to CSP or timing issues with blob URL revocation.
-  return `data:application/javascript,${encodeURIComponent(scriptContent)}`;
+  const blob = new Blob([scriptContent], { type: 'application/javascript' });
+  return URL.createObjectURL(blob);
 };

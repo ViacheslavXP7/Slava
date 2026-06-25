@@ -2,12 +2,15 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
 */
-import React, { createContext, useContext, ReactNode, FC } from 'react';
+// Fix: Remove FC as it's being deprecated and can cause type issues.
+import React, { createContext, useContext, ReactNode } from 'react';
 import { useHistory, UseHistoryResults } from '../hooks/useHistory';
 
 const HistoryContext = createContext<UseHistoryResults | undefined>(undefined);
 
-export const HistoryProvider: FC<{ children: ReactNode }> = ({ children }) => {
+// Fix: Change component to a standard function component to avoid issues with React.FC
+// Fix: Made children prop optional to fix TypeScript error in App.tsx.
+export const HistoryProvider = ({ children }: { children?: ReactNode }) => {
     const historyData = useHistory();
     return (
         <HistoryContext.Provider value={historyData}>

@@ -85,9 +85,9 @@ export class AudioRecorder {
     this.starting = new Promise(async (resolve, reject) => {
       try {
         this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        // Use system default sample rate to ensure compatibility with MediaStream
         this.audioContext = await audioContext({
           id: 'audio-in',
-          sampleRate: this.sampleRate,
         });
 
         if (this.audioContext.state === 'suspended') {
@@ -103,6 +103,11 @@ export class AudioRecorder {
         this.recordingWorklet = new AudioWorkletNode(
           this.audioContext,
           workletName,
+          {
+            processorOptions: {
+              speechSampleRate: this.sampleRate,
+            },
+          }
         );
 
         this.recordingWorklet.port.onmessage = async (ev: MessageEvent) => {

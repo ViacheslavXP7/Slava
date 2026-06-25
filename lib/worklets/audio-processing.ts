@@ -27,7 +27,15 @@ class AudioProcessingWorklet extends AudioWorkletProcessor {
     this.buffer = new Int16Array(2048);
     // current write index
     this.bufferWriteIndex = 0;
-    this.hasAudio = false;
+    
+    // Configurable target sample rate (default 16000)
+    this.targetSampleRate = (options.processorOptions && options.processorOptions.speechSampleRate) || 16000;
+    
+    // currentSampleRate is a global on the AudioWorkletScope
+    this.sourceSampleRate = sampleRate;
+    
+    this.resampleRatio = this.sourceSampleRate / this.targetSampleRate;
+    this.accumulatedSamples = 0;
   }
 
   /**
@@ -56,16 +64,23 @@ class AudioProcessingWorklet extends AudioWorkletProcessor {
     const l = float32Array.length;
     
     for (let i = 0; i < l; i++) {
-      // convert float32 -1 to 1 to int16 -32768 to 32767
-      const int16Value = float32Array[i] * 32768;
-      this.buffer[this.bufferWriteIndex++] = int16Value;
-      if(this.bufferWriteIndex >= this.buffer.length) {
-        this.sendAndClearBuffer();
+      // Simple linear downsampling/decimation
+      this.accumulatedSamples += 1;
+      
+      if (this.accumulatedSamples >= this.resampleRatio) {
+        this.accumulatedSamples -= this.resampleRatio;
+        
+        // convert float32 -1 to 1 to int16 -32768 to 32767
+        // Clamp values to prevent overflow wrapping
+        let s = Math.max(-1, Math.min(1, float32Array[i]));
+        const int16Value = s < 0 ? s * 0x8000 : s * 0x7FFF;
+        
+        this.buffer[this.bufferWriteIndex++] = int16Value;
+        
+        if(this.bufferWriteIndex >= this.buffer.length) {
+          this.sendAndClearBuffer();
+        }
       }
-    }
-
-    if(this.bufferWriteIndex >= this.buffer.length) {
-      this.sendAndClearBuffer();
     }
   }
 }

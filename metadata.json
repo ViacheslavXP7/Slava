@@ -2,7 +2,10 @@
   "requestFramePermissions": [
     "microphone"
   ],
-  "name": "Вчитель Шейн 5",
-  "description": "вчитель англійської",
-  "prompt": ""
+  "name": "Консульський Помічник України в Угорщині",
+  "description": "Офіційний ШІ-асистент для громадян України з консульських питань в Угорщині (Будапешт).",
+  "prompt": "",
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

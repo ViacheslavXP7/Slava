@@ -1,16 +1,14 @@
-
-
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
-*/
+ */
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import cn from 'classnames';
 import {
   Content,
   GenerateContentResponse,
   LiveServerContent,
   Modality,
-  Part,
 } from '@google/genai';
 
 import BasicFace from '../basic-face/BasicFace';
@@ -20,6 +18,10 @@ import { useAgent, useUser } from '../../../lib/state';
 import Fireworks from '../Fireworks';
 import { useHistoryContext } from '../../../contexts/HistoryContext';
 
+/**
+ * KeynoteCompanion component handles the main interaction logic between the user and the AI agent.
+ * It manages session configuration, history, and visual feedback including image generation.
+ */
 function KeynoteCompanion() {
   const { client, connected, setConfig } = useLiveAPIContext();
   const user = useUser();
@@ -43,6 +45,9 @@ function KeynoteCompanion() {
     loadHistory();
   }, [loadHistory]);
 
+  /**
+   * Generates an image based on the text provided, identifying a noun and using the image generation model.
+   */
   const generateImageForText = useCallback(
     async (text: string) => {
       if (!ai) {
@@ -51,218 +56,124 @@ function KeynoteCompanion() {
       }
 
       try {
-        const extractPrompt = `From the following text, extract a single, simple, concrete noun in English that would be good for an English learner to see a picture of. Respond with only the noun in English. If no suitable noun is found, respond with "NONE".\n\nText: "${text}"`;
+        const extractPrompt = `From the following text, extract a single, simple, concrete noun in Hungarian or Ukrainian that is being discussed or taught to a Hungarian learner, and translate it to English. Respond with only that noun in English. If no suitable noun is found, respond with "NONE".\n\nText: "${text}"`;
+        // Use gemini-3-flash-preview for text extraction task
         const extractResponse: GenerateContentResponse =
           await ai.models.generateContent({
-            model: 'gemini-2.5-flash',
+            model: 'gemini-3-flash-preview',
             contents: extractPrompt,
           });
         const noun = extractResponse.text.trim();
 
-        if (noun && noun.toUpperCase() !== 'NONE' && noun.length > 2) {
+        if (noun && noun.toUpperCase() !== 'NONE') {
           setIsImageLoading(true);
-          setImageUrl(null); // Clear previous image while loading new one
-
-          const imagePrompt = `A clear, simple, photorealistic image of a single "${noun}". Educational style, like a flashcard for learning English, on a clean white background.`;
-          const imageResponse = await ai.models.generateImages({
-            model: 'imagen-3.0-generate-002',
-            prompt: imagePrompt,
-            config: {
-              numberOfImages: 1,
-              outputMimeType: 'image/jpeg',
-              aspectRatio: '1:1',
-            },
+          // Use gemini-2.5-flash-image for image generation
+          const imageResponse = await ai.models.generateContent({
+            model: 'gemini-2.5-flash-image',
+            contents: `A simple, clear, friendly illustration of ${noun} for a Hungarian learning app, isolated on white background.`,
           });
 
-          if (
-            imageResponse.generatedImages &&
-            imageResponse.generatedImages.length > 0
-          ) {
-            const base64ImageBytes =
-              imageResponse.generatedImages[0].image.imageBytes;
-            const url = `data:image/jpeg;base64,${base64ImageBytes}`;
-            setImageUrl(url);
-          } else {
-            setImageUrl(null);
+          const parts = imageResponse.candidates?.[0]?.content?.parts || [];
+          for (const part of parts) {
+            if (part.inlineData) {
+              setImageUrl(`data:image/png;base64,${part.inlineData.data}`);
+              break;
+            }
           }
-        } else {
-          // No noun mentioned, clear the image
-          setImageUrl(null);
         }
-      } catch (error) {
-        console.error('Error generating image:', error);
-        setImageUrl(null);
+      } catch (err) {
+        console.error('Error generating image:', err);
       } finally {
         setIsImageLoading(false);
       }
     },
-    [ai],
+    [ai]
   );
 
+  // Update session configuration when agent, user, or history changes
   useEffect(() => {
-    if (!isHistoryLoaded) return; // Wait for history to load
-
-    setConfig({
-      history: history, // Pass conversation history
-      connectionIdleTimeout: 720, // Keep connection alive for 12 minutes
-      responseModalities: [Modality.AUDIO],
-      speechConfig: {
-        voiceConfig: {
-          prebuiltVoiceConfig: { voiceName: current.voice },
+    if (isHistoryLoaded) {
+      setConfig({
+        systemInstruction: createSystemInstructions(current, user),
+        responseModalities: [Modality.AUDIO],
+        speechConfig: {
+          voiceConfig: { prebuiltVoiceConfig: { voiceName: current.voice } },
         },
-      },
-      systemInstruction: {
-        parts: [
-          {
-            text: createSystemInstructions(current, user),
-          },
-        ],
-      },
-    });
-  }, [setConfig, user, current, history, isHistoryLoaded]); // Add history dependencies
+        history: history,
+      });
+    }
+  }, [current, user, setConfig, history, isHistoryLoaded]);
 
+  // Handle incoming content from the Live API
   useEffect(() => {
-    const beginSession = async () => {
-      // Don't send initial message if there's history
-      if (!connected || history.length > 0) return;
-      client.send(
-        {
-          text: 'Починай розмову.',
-        },
-        true,
-      );
-    };
-    beginSession();
-  }, [client, connected, history]); // Add history dependency
+    const onContent = (content: LiveServerContent) => {
+      if (content.modelTurn) {
+        const textParts = content.modelTurn.parts
+          .filter(p => 'text' in p)
+          .map(p => (p as { text: string }).text);
+        
+        const fullText = textParts.join(' ');
 
-  useEffect(() => {
-    const handleContent = (content: LiveServerContent) => {
-      if (feedbackTimeoutRef.current) clearTimeout(feedbackTimeoutRef.current);
-      if (bingoTimeoutRef.current) clearTimeout(bingoTimeoutRef.current);
-
-      // Handle transcribed user turn
-      if ('userTurnSummary' in content && content.userTurnSummary) {
-        const userTextPart = (content.userTurnSummary as Content).parts?.find(
-          p => 'text' in p,
-        ) as Part | undefined;
-        if (userTextPart && 'text' in userTextPart && userTextPart.text.trim()) {
-          const turn: Content = {
-            role: 'user',
-            parts: [{ text: userTextPart.text }],
-          };
-          addToHistory(turn);
-        }
-      }
-
-      // Handle model turn
-      if ('modelTurn' in content && content.modelTurn) {
-        const modelTextPart = content.modelTurn.parts?.find(
-          p => 'text' in p,
-        ) as Part | undefined;
-
-        if (
-          modelTextPart &&
-          'text' in modelTextPart &&
-          modelTextPart.text.trim()
-        ) {
-          const turn: Content = {
-            role: 'model',
-            parts: [{ text: modelTextPart.text }],
-          };
-          addToHistory(turn);
-
-          let text = modelTextPart.text;
-          let feedback: 'correct' | 'incorrect' | 'none' = 'none';
-
-          if (text.startsWith('[INCORRECT]')) {
-            feedback = 'incorrect';
-            text = text.replace('[INCORRECT]', '').trim();
-            setIncorrectStreak(prev => prev + 1);
-          } else {
+        if (fullText) {
+          addToHistory({ role: 'model', parts: [{ text: fullText }] });
+          
+          if (fullText.includes('[CORRECT]')) {
+            setPronunciationFeedback('correct');
             setIncorrectStreak(0);
-            if (text.startsWith('[BINGO]')) {
-              feedback = 'correct';
-              text = text.replace('[BINGO]', '').trim();
-              setShowBingo(true);
-              bingoTimeoutRef.current = window.setTimeout(() => {
-                setShowBingo(false);
-                bingoTimeoutRef.current = null;
-              }, 4000); // 4s for animation
-            } else if (text.startsWith('[CORRECT]')) {
-              feedback = 'correct';
-              text = text.replace('[CORRECT]', '').trim();
-            }
+          } else if (fullText.includes('[INCORRECT]')) {
+            setPronunciationFeedback('incorrect');
+            setIncorrectStreak(prev => prev + 1);
+          } else if (fullText.includes('[BINGO]')) {
+            setPronunciationFeedback('correct');
+            setShowBingo(true);
+            if (bingoTimeoutRef.current) window.clearTimeout(bingoTimeoutRef.current);
+            bingoTimeoutRef.current = window.setTimeout(() => setShowBingo(false), 5000);
           }
 
-          setPronunciationFeedback(feedback);
+          if (feedbackTimeoutRef.current) window.clearTimeout(feedbackTimeoutRef.current);
+          feedbackTimeoutRef.current = window.setTimeout(() => setPronunciationFeedback('none'), 3000);
 
-          if (feedback !== 'none') {
-            feedbackTimeoutRef.current = window.setTimeout(() => {
-              setPronunciationFeedback('none');
-              feedbackTimeoutRef.current = null;
-            }, 3000); // Glow for 3 seconds
-          }
-
-          if (feedback === 'correct') {
-            setImageUrl(null);
-          } else {
-            generateImageForText(text);
+          // Trigger image generation for keywords related to new words
+          if (fullText.toLowerCase().includes('слово') || fullText.toLowerCase().includes('word')) {
+            generateImageForText(fullText);
           }
         }
-      } else if (!('userTurnSummary' in content)) {
-        // No text in this message (neither user nor model), so no noun is being discussed. Clear image.
-        setIncorrectStreak(0);
-        setImageUrl(null);
-        setPronunciationFeedback('none');
-        setShowBingo(false);
       }
     };
 
-    client.on('content', handleContent);
-
+    client.on('content', onContent);
     return () => {
-      client.off('content', handleContent);
-      if (feedbackTimeoutRef.current) {
-        clearTimeout(feedbackTimeoutRef.current);
-      }
-      if (bingoTimeoutRef.current) {
-        clearTimeout(bingoTimeoutRef.current);
-      }
+      client.off('content', onContent);
     };
-  }, [client, generateImageForText, addToHistory]); // Add addToHistory dependency
-
-  // Determine if we should show the dish image/loader or the avatar
-  const showDish = isImageLoading || imageUrl;
+  }, [client, addToHistory, generateImageForText]);
 
   return (
     <div className="keynote-companion">
-      {showBingo && <Fireworks />}
-      {showDish ? (
-        <div className="dish-image-container">
-          {isImageLoading && <div className="dish-image-loader"></div>}
-          {imageUrl && !isImageLoading && (
-            <img
-              src={imageUrl}
-              alt="An educational flashcard-style image of an object."
-              className="dish-image"
-            />
-          )}
-        </div>
-      ) : (
-        <div className="avatar-area">
-          <BasicFace
-            color={current.bodyColor}
-            pronunciationFeedback={pronunciationFeedback}
-            isActive={connected}
-            showErrorState={incorrectStreak >= 4}
-          />
-          {showBingo && (
-            <div className="bingo-indicator-side">
-              <span className="bingo-text">BINGO</span>
+      <div className="main-stage">
+        <BasicFace
+          color={current.bodyColor}
+          pronunciationFeedback={pronunciationFeedback}
+          isActive={connected}
+          showErrorState={incorrectStreak >= 3}
+        />
+        
+        {imageUrl && (
+          <div className={cn('visual-aid-container', { loading: isImageLoading })}>
+            <div className="image-frame">
+              <img src={imageUrl} alt="Visual representation of the word" />
+              <button 
+                className="close-image-btn" 
+                onClick={() => setImageUrl(null)}
+                aria-label="Clear image"
+              >
+                <span className="material-symbols-outlined">close</span>
+              </button>
             </div>
-          )}
-        </div>
-      )}
+          </div>
+        )}
+      </div>
+
+      {showBingo && <Fireworks />}
     </div>
   );
 }

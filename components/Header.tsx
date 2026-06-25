@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
 */
 import { useAgent } from '../lib/state';
-import { useLiveAPIContext } from '../../contexts/LiveAPIContext';
+import { useLiveAPIContext } from '../contexts/LiveAPIContext';
 import cn from 'classnames';
 
 const Icon = ({ active }: { active: boolean }) => (
@@ -55,17 +55,14 @@ export default function Header() {
   const { connected } = useLiveAPIContext();
 
   return (
-    <header>
+    <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 20px', background: 'rgba(10, 11, 14, 0.4)', backdropFilter: 'blur(8px)', borderBottom: '1px solid rgba(255, 255, 255, 0.05)' }}>
       <div className="roomInfo">
         <div className="roomName">
-          <h1>
+          <h1 style={{ margin: 0, fontWeight: 600 }}>
             <Icon active={connected} />
             {current.name}
           </h1>
         </div>
-      </div>
-      <div className="header-controls">
-        {/* Voice selector removed */}
       </div>
     </header>
   );

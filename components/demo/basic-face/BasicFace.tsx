@@ -2,7 +2,8 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
 */
-import { useEffect, useState, useRef } from 'react';
+// Fix: Import React to resolve "Cannot find namespace 'React'" error.
+import React, { useEffect, useState, useRef } from 'react';
 import cn from 'classnames';
 
 import useTilt from '../../../hooks/demo/use-tilt';

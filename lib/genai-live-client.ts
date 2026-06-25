@@ -22,49 +22,31 @@ import { base64ToArrayBuffer } from './utils';
 
 /**
  * Represents a single log entry in the system.
- * Used for tracking and displaying system events, messages, and errors.
  */
 export interface StreamingLog {
-  // Optional count for repeated log entries
   count?: number;
-  // Optional additional data associated with the log
   data?: unknown;
-  // Timestamp of when the log was created
   date: Date;
-  // The log message content
   message: string | object;
-  // The type/category of the log entry
   type: string;
 }
 
 /**
  * Event types that can be emitted by the MultimodalLiveClient.
- * Each event corresponds to a specific message from GenAI or client state change.
  */
 export type LiveClientEventTypes = {
-  // Emitted when audio data is received
   audio: [data: ArrayBuffer];
-  // Emitted when the connection closes
   close: [event: CloseEvent];
-  // Emitted when content is received from the server
   content: [data: LiveServerContent];
-  // Emitted when an error occurs
   error: [e: ErrorEvent];
-  // Emitted when the server interrupts the current generation
   interrupted: [];
-  // Emitted for logging events
   log: [log: StreamingLog];
-  // Emitted when the connection opens
   open: [];
-  // Emitted when the initial setup is complete
   setupcomplete: [];
-  // Emitted when a tool call is received
   toolcall: [toolCall: LiveServerToolCall];
-  // Emitted when a tool call is cancelled
   toolcallcancellation: [
     toolcallCancellation: LiveServerToolCallCancellation
   ];
-  // Emitted when the current turn is complete
   turncomplete: [];
 };
 
@@ -72,7 +54,7 @@ export class GenAILiveClient {
   public readonly model: string = DEFAULT_LIVE_API_MODEL;
 
   protected readonly client: GoogleGenAI;
-  protected session?: Session;
+  protected sessionPromise: Promise<Session> | null = null;
 
   private emitter = new EventEmitter<LiveClientEventTypes>();
   private _status: 'connected' | 'disconnected' | 'connecting' = 'disconnected';
@@ -80,11 +62,6 @@ export class GenAILiveClient {
     return this._status;
   }
 
-  /**
-   * Creates a new GenAILiveClient instance.
-   * @param apiKey - API key for authentication with Google GenAI
-   * @param model - Optional model name to override the default model
-   */
   constructor(apiKey: string, model?: string) {
     if (model) this.model = model;
 
@@ -130,54 +107,73 @@ export class GenAILiveClient {
     const { connectionIdleTimeout, history, ...restConfig } = config;
 
     try {
-      this.session = await this.client.live.connect({
+      this.sessionPromise = this.client.live.connect({
         model: this.model,
         config: restConfig,
         ...(history && { history }),
         ...(connectionIdleTimeout && { connectionIdleTimeout }),
         callbacks,
       });
+      // Wait for the connection to be established or fail
+      await this.sessionPromise;
     } catch (e) {
       console.error('Error connecting to GenAI Live:', e);
       this._status = 'disconnected';
-      this.session = undefined;
+      this.sessionPromise = null;
       const errorEvent =
         e instanceof ErrorEvent
           ? e
           : new ErrorEvent('connection_error', {
               error: e,
-              message: (e as Error).message,
+              message: (e as Error).message || 'Failed to connect',
             });
       this.emitter.emit('error', errorEvent);
-      return false; // Явно возвращаем false при ошибке
+      return false;
     }
 
     return true;
   }
 
   public disconnect() {
-    // Calling close() will trigger the `onclose` event handler,
-    // which will then update the state and perform cleanup.
-    this.session?.close();
+    if (this.sessionPromise) {
+      this.sessionPromise.then(session => {
+        session.close();
+      }).catch(() => {});
+      this.sessionPromise = null;
+    }
+    this._status = 'disconnected';
     return true;
   }
 
   public send(parts: Part | Part[], turnComplete: boolean = true) {
-    if (this._status !== 'connected' || !this.session) {
-      this.emitter.emit('error', new ErrorEvent('send_error', { message: 'Client is not connected' }));
+    if (!this.sessionPromise || this._status === 'disconnected') {
+      console.warn('Attempted to send message while disconnected');
       return;
     }
-    this.session.sendClientContent({ turns: parts, turnComplete });
-    this.log(`client.send`, parts);
+    this.sessionPromise.then(session => {
+      session.sendClientContent({ turns: parts, turnComplete });
+      this.log(`client.send`, parts);
+    }).catch(e => {
+      this.emitter.emit('error', new ErrorEvent('send_error', { message: e.message }));
+    });
   }
 
   public sendRealtimeInput(chunks: Array<{ mimeType: string; data: string }>) {
-    if (this._status !== 'connected' || !this.session) {
-      this.emitter.emit('error', new ErrorEvent('realtime_input_error', { message: 'Client is not connected' }));
+    if (!this.sessionPromise || this._status === 'disconnected') {
       return;
     }
-    chunks.forEach(chunk => {
-      this.session!.sendRealtimeInput({ media: chunk });
+    this.sessionPromise.then(session => {
+      chunks.forEach(chunk => {
+        if (chunk.mimeType.includes('audio')) {
+          session.sendRealtimeInput({ audio: chunk });
+        } else if (chunk.mimeType.includes('image') || chunk.mimeType.includes('video')) {
+          session.sendRealtimeInput({ video: chunk });
+        } else {
+          session.sendRealtimeInput({ media: chunk });
+        }
+      });
+    }).catch(e => {
+      console.error('Error sending realtime input:', e);
     });
 
     let hasAudio = false;
@@ -197,18 +193,18 @@ export class GenAILiveClient {
   }
 
   public sendToolResponse(toolResponse: LiveClientToolResponse) {
-    if (this._status !== 'connected' || !this.session) {
-      this.emitter.emit('error', new ErrorEvent('tool_response_error', { message: 'Client is not connected' }) );
+    if (!this.sessionPromise || this._status === 'disconnected') {
       return;
     }
-    if (
-      toolResponse.functionResponses &&
-      toolResponse.functionResponses.length
-    ) {
-      this.session.sendToolResponse({
-        functionResponses: toolResponse.functionResponses!,
-      });
-    }
+    this.sessionPromise.then(session => {
+      if (toolResponse.functionResponses && toolResponse.functionResponses.length) {
+        session.sendToolResponse({
+          functionResponses: toolResponse.functionResponses!,
+        });
+      }
+    }).catch(e => {
+      console.error('Error sending tool response:', e);
+    });
 
     this.log(`client.toolResponse`, { toolResponse });
   }
@@ -246,7 +242,6 @@ export class GenAILiveClient {
         }
 
         let hasEmittedContent = false;
-        // Handle transcribed user utterance
         if (
           'userTurnSummary' in serverContent &&
           serverContent.userTurnSummary &&
@@ -260,7 +255,6 @@ export class GenAILiveClient {
           hasEmittedContent = true;
         }
 
-        // Handle model response, which may include audio
         if (serverContent.modelTurn) {
           let parts: Part[] = serverContent.modelTurn.parts || [];
           const audioParts = parts.filter(p =>
@@ -268,7 +262,6 @@ export class GenAILiveClient {
           );
           const otherParts = difference(parts, audioParts);
 
-          // Emit audio separately
           audioParts.forEach(p => {
             const b64 = p.inlineData?.data;
             if (b64) {
@@ -278,7 +271,6 @@ export class GenAILiveClient {
             }
           });
 
-          // If there are non-audio parts, emit them as content
           if (otherParts.length > 0) {
             const content: LiveServerContent = {
               modelTurn: { parts: otherParts },
@@ -288,45 +280,18 @@ export class GenAILiveClient {
             hasEmittedContent = true;
           }
         }
-
-        if (!hasEmittedContent) {
-          // This can happen if a serverContent message only contains 'turnComplete'
-          // or a model turn with only audio, which is fine.
-          // Let's avoid logging 'unmatched message' unless it's truly unexpected.
-          const isExpectedEmpty =
-            'turnComplete' in serverContent ||
-            (serverContent.modelTurn &&
-              serverContent.modelTurn.parts?.every(p =>
-                p.inlineData?.mimeType?.startsWith('audio/pcm'),
-              ));
-          if (!isExpectedEmpty && !('userTurnSummary' in serverContent)) {
-            console.log('received unmatched or empty message', message);
-          }
-        }
       }
     } catch (e) {
       console.error('Error processing server message:', e);
-      const errorEvent =
-        e instanceof ErrorEvent
-          ? e
-          : new ErrorEvent('message_processing_error', {
-              error: e,
-              message: (e as Error).message,
-            });
-      this.emitter.emit('error', errorEvent);
     }
   }
 
   protected onError(e: ErrorEvent) {
-    if (this._status !== 'disconnected') {
-        this._status = 'disconnected';
-        console.error('error:', e);
-
-        const message = `GenAI Live Error: ${e.message}`;
-        this.log(`server.${e.type || 'error'}`, message);
-        this.emitter.emit('error', e);
-    }
-     this.session = undefined; 
+    this._status = 'disconnected';
+    this.sessionPromise = null;
+    const message = `GenAI Live Error: ${e.message || 'Unknown network error'}`;
+    this.log(`server.error`, message);
+    this.emitter.emit('error', e);
   }
 
   protected onOpen() {
@@ -336,31 +301,16 @@ export class GenAILiveClient {
   }
 
   protected onClose(e: CloseEvent) {
-    if (this._status !== 'disconnected') { 
-        this._status = 'disconnected';
-        let reason = e.reason || '';
-        if (reason.toLowerCase().includes('error')) {
-          const prelude = 'ERROR]';
-          const preludeIndex = reason.indexOf(prelude);
-          if (preludeIndex > 0) {
-            reason = reason.slice(preludeIndex + prelude.length + 1, Infinity);
-          }
-        }
-
-        this.log(
-          `server.${e.type}`,
-          `disconnected ${reason ? `with reason: ${reason}` : `(code: ${e.code}, wasClean: ${e.wasClean})`}`
-        );
-        this.emitter.emit('close', e);
-    }
-    this.session = undefined; 
+    this._status = 'disconnected';
+    this.sessionPromise = null;
+    let reason = e.reason || '';
+    this.log(
+      `server.close`,
+      `disconnected ${reason ? `with reason: ${reason}` : `(code: ${e.code}, wasClean: ${e.wasClean})`}`
+    );
+    this.emitter.emit('close', e);
   }
 
-  /**
-   * Internal method to emit a log event.
-   * @param type - Log type
-   * @param message - Log message
-   */
   protected log(type: string, message: string | object) {
     this.emitter.emit('log', {
       type,

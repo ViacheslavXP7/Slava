@@ -808,18 +808,25 @@ input[type='range'] {
     height: 35px;
   }
   border-radius: 100%;
+  cursor: pointer;
+  transition: transform 0.1s ease-in-out;
+}
+
+.colorPicker li:hover {
+  transform: scale(1.1);
+}
+
+.colorPicker li:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 2px;
 }
 
 .colorPicker li.active {
   outline: 4px solid var(--text);
 }
 
-.colorPicker li button {
-  width: 100%;
-  height: 100%;
-  border-radius: 100%;
-  border: none;
-  cursor: pointer;
+.colorPicker li.active:hover {
+  transform: none;
 }
 
 /* edit agent */
@@ -1475,3 +1482,5 @@ input[type='range'] {
     opacity: 0;
   }
 }
+
+

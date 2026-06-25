@@ -1,4 +1,3 @@
-
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -52,12 +51,15 @@ function ControlTray({ children }: ControlTrayProps) {
 
   useEffect(() => {
     const onData = (base64: string) => {
-      client.sendRealtimeInput([
-        {
-          mimeType: 'audio/pcm;rate=16000',
-          data: base64,
-        },
-      ]);
+      // Defensive check: only send if the client claims to be connected
+      if (client.status === 'connected') {
+        client.sendRealtimeInput([
+          {
+            mimeType: 'audio/pcm;rate=16000',
+            data: base64,
+          },
+        ]);
+      }
     };
 
     const manageAudioRecorder = async () => {
@@ -74,6 +76,7 @@ function ControlTray({ children }: ControlTrayProps) {
         }
       } else {
         audioRecorder.stop();
+        audioRecorder.off('data', onData);
       }
     };
 
@@ -82,7 +85,7 @@ function ControlTray({ children }: ControlTrayProps) {
     return () => {
       audioRecorder.off('data', onData);
     };
-  }, [connected, client, muted, audioRecorder, disconnect]);
+  }, [connected, client, muted, audioRecorder]);
 
   const handleConnectToggle = async () => {
     try {
